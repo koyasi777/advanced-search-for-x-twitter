@@ -7864,6 +7864,7 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
         const searchInputSelectors = [
             'div[data-testid="primaryColumn"] input[data-testid="SearchBox_Search_Input"]', // 検索ページ
             'div[data-testid="sidebarColumn"] input[data-testid="SearchBox_Search_Input"]', // サイドバー
+            'input[data-testid="SearchBox_Search_Input"][data-slot="xds-combobox-input"]', // New X UI
             'input[aria-label="Search query"]', // 標準（英語）
             'input[aria-label="検索クエリ"]' // 標準（日本語）
         ];
@@ -7889,8 +7890,13 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
             return Array.from(inputs); // Set を配列にして返す
         };
 
-        // React controlled input を確実に同期させる共通関数
+        const isModernSearchInput = el => !!el?.matches('input[data-testid="SearchBox_Search_Input"][data-slot="xds-combobox-input"]');
+
+        // Legacy inputs require a synthetic input event. The new combobox opens
+        // suggestions on that event, even when the user is editing our modal.
+        // Let the search route update the new controlled input instead.
         const syncControlledInput = (el, nextVal) => {
+          if (isModernSearchInput(el)) return;
           try {
             const proto = Object.getPrototypeOf(el) || HTMLInputElement.prototype;
             const desc = Object.getOwnPropertyDescriptor(proto, 'value');
@@ -8928,12 +8934,15 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
         };
 
         const STATE_SYNC = {
-            parseFromSearchToModal: () => {
+            parseFromSearchToModal: (preferRoute = false) => {
                 if (isUpdating || modal.style.display === 'none') return;
-                // ▼ 複数形に変更し、最初の要素を取得
+                // On route changes the new controlled input may still hold the previous query.
                 const inputs = getActiveSearchInputs();
-                const si = inputs[0]; // 複数のうち最初のを代表として読み込む
-                parseQueryAndApplyToModal(si ? si.value : '');
+                const si = inputs[0];
+                const routeQuery = preferRoute && isModernSearchInput(si) &&
+                    !inputs.includes(document.activeElement) && location.pathname === '/search'
+                    ? new URLSearchParams(location.search).get('q') : null;
+                parseQueryAndApplyToModal(routeQuery ?? (si ? si.value : ''));
                 applyScopesToControls(readScopesFromURL());
                 updateSaveButtonState();
             }
@@ -11221,6 +11230,8 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
           const inputs = getActiveSearchInputs();
           const si = inputs[0]; // 代表として最初のものを使う
           const q = (() => {
+            // The new search box intentionally does not mirror an unsubmitted modal draft.
+            if (inputs.some(isModernSearchInput)) return buildQueryStringFromModal().trim();
             if (si && si.value && si.value.trim()) return si.value.trim();
             return buildQueryStringFromModal().trim();
           })();
@@ -13364,7 +13375,7 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
 
                 // 検索ボックスが変わっていたらモーダルと同期
                 if (searchBoxChanged) {
-                    syncFromSearchBoxToModal();
+                    syncFromSearchBoxToModal(true);
                 }
 
                 // プロフィール/リストのボタン設置（DOM変化時は常にチェックしても軽量）
@@ -13389,7 +13400,7 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
 
                 manualOverrideOpen = false;
                 reconcileUI();
-                syncFromSearchBoxToModal();
+                syncFromSearchBoxToModal(true);
                 applyScopesToControls(readScopesFromURL());
                 updateSaveButtonState();
 
