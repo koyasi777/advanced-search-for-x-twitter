@@ -4901,6 +4901,26 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
           contain: strict;
         }
 
+        /* New X virtual timeline: retain a non-zero measurable row for hard-hidden posts.
+           Some virtualizers ignore zero-sized measurements. Do not change native offsets. */
+        [data-cpft-timeline] > ul > li[data-index] > div[role="article"][data-href*="/status/"][data-adv-hidden] {
+            display: block !important;
+            box-sizing: border-box !important;
+            height: 1px !important;
+            min-height: 1px !important;
+            max-height: 1px !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            border: 0 !important;
+            overflow: hidden !important;
+            visibility: hidden !important;
+            content-visibility: visible !important;
+            pointer-events: none !important;
+        }
+        [data-cpft-timeline] > ul > li[data-index] > div[role="article"][data-href*="/status/"][data-adv-hidden] > * {
+            display: none !important;
+        }
+
         /* Soft Mute: data-adv-collapsed */
         /* 1. Hide original content */
         [data-testid="cellInnerDiv"][data-adv-collapsed] > div:not(.adv-collapsed-placeholder),
