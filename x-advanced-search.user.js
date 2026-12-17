@@ -3271,7 +3271,7 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
          sels: [
            '[aria-label*="Search results"], [aria-label*="検索結果"]',
            'div[data-testid="primaryColumn"] input[data-testid="SearchBox_Search_Input"]',
-           'div[data-testid="primaryColumn"] article[data-testid="tweet"]'
+           'div[data-testid="primaryColumn"] article[data-testid="tweet"], div[role="article"][data-href*="/status/"]'
          ] },
        // プロフィール
        { test: p => /^\/[A-Za-z0-9_]{1,50}\/?$/.test(p),
@@ -3392,6 +3392,12 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
     GM_addStyle(`
         :root { --modal-primary-color:#1d9bf0; --modal-primary-color-hover:#1a8cd8; --modal-primary-text-color:#fff; }
         #layers { z-index: 6000 !important; } /* #layers (Grok/DM) をモーダルより手前に表示する設定 */
+        /* New X UI dock (Grok/DM): keep the native overlay above the search modal. */
+        [data-slot="xds-dock-window"],
+        :is([class~="fixed"], [class~="sticky"]):not(#react-root):not(body):has([data-slot="xds-dock-window"]) {
+            z-index: 6000 !important;
+        }
+
         #advanced-search-trigger { position:fixed; top:18px; right:20px; z-index:9999; background-color:var(--modal-primary-color); color:var(--modal-primary-text-color); border:none; border-radius:50%; width:50px; height:50px; font-size:24px; cursor:pointer; box-shadow:0 4px 12px rgba(0,0,0,0.15); display:flex; align-items:center; justify-content:center; transition:transform .2s, background-color .2s; }
         #advanced-search-trigger:hover { transform:scale(1.1); background-color:var(--modal-primary-color-hover); }
         #advanced-search-modal { position:fixed; z-index: 5000; width:450px; display:none; flex-direction:column; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; background-color:var(--modal-bg, #000); color:var(--modal-text-primary, #e7e9ea); border:1px solid var(--modal-border, #333); border-radius:16px; box-shadow:0 8px 24px rgba(29,155,240,.2); transition:background-color .2s,color .2s,border-color .2s; }
@@ -3694,7 +3700,8 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
         }
 
         [data-testid="cellInnerDiv"][data-adv-hidden],
-        article[data-adv-hidden] {
+        article[data-adv-hidden],
+        div[role="article"][data-adv-hidden] {
           display:none !important;
           content-visibility: hidden;
           contain: strict;
@@ -4887,7 +4894,8 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
         /* --- Mute Collapse Styles --- */
         /* Hard Mute: data-adv-hidden */
         [data-testid="cellInnerDiv"][data-adv-hidden],
-        article[data-adv-hidden] {
+        article[data-adv-hidden],
+        div[role="article"][data-adv-hidden] {
           display: none !important;
           content-visibility: hidden;
           contain: strict;
@@ -4896,7 +4904,8 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
         /* Soft Mute: data-adv-collapsed */
         /* 1. Hide original content */
         [data-testid="cellInnerDiv"][data-adv-collapsed] > div:not(.adv-collapsed-placeholder),
-        article[data-adv-collapsed] > div:not(.adv-collapsed-placeholder) {
+        article[data-adv-collapsed] > div:not(.adv-collapsed-placeholder),
+        div[role="article"][data-adv-collapsed] > :not(.adv-collapsed-placeholder) {
             display: none !important;
         }
 
@@ -4915,7 +4924,8 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
             background-color: color-mix(in srgb, var(--modal-input-bg, #202327) 85%, var(--modal-text-primary, #e7e9ea));
         }
         [data-testid="cellInnerDiv"][data-adv-collapsed] .adv-collapsed-placeholder,
-        article[data-adv-collapsed] .adv-collapsed-placeholder {
+        article[data-adv-collapsed] .adv-collapsed-placeholder,
+        div[role="article"][data-adv-collapsed] > .adv-collapsed-placeholder {
             display: flex !important;
         }
 
@@ -5970,7 +5980,36 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
         // ------------- ルート & ユーティリティ ------------- //
 
         // ツイートのDOMからIDを抽出
+        // New X UI: resolve fields using this post's own aria-labelledby IDs.
+        function isNewTweet(article) {
+            return article.matches('div[role="article"][data-href*="/status/"]');
+        }
+
+        function newTweetPart(article, part) {
+            const ids = (article.getAttribute('aria-labelledby') || '').split(/\s+/);
+            const id = ids.find(value => value.endsWith('-' + part));
+            const el = id ? article.ownerDocument.getElementById(id) : null;
+            return el && article.contains(el) ? el : null;
+        }
+
+        function tweetBodyElement(article) {
+            return isNewTweet(article) ? newTweetPart(article, 'text') : article.querySelector('[data-testid="tweetText"]');
+        }
+
+        function tweetAuthorElement(article) {
+            return isNewTweet(article) ? newTweetPart(article, 'author') : article.querySelector('[data-testid="User-Name"]');
+        }
+
+        function newTweetShare(article) {
+            return Array.from(article.querySelectorAll('button[data-engagement-action="share"]')).find(
+                btn => btn.closest('div[role="article"][data-href*="/status/"]') === article
+            ) || null;
+        }
+
         function ft_extractTweetId(article) {
+            if (isNewTweet(article)) {
+                return (article.getAttribute('data-href') || '').match(/^\/[A-Za-z0-9_]+\/status\/(\d+)\/?$/)?.[1] || null;
+            }
             if (article.dataset.ftTweetId) return article.dataset.ftTweetId;
 
             // 引用ツイート（カード部分）の中にあるリンクを除外するための判定関数
@@ -6013,6 +6052,10 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
 
         // タグチップの挿入場所（ヘッダーメタ情報行）を特定する関数
         function ft_findHeaderMetaContainer(article) {
+            if (isNewTweet(article)) {
+                const time = newTweetPart(article, 'time');
+                return time?.parentElement || null;
+            }
             // 1. 記事内のメインとなる time 要素を探す（引用ツイート内の time は除外）
             const allTimes = Array.from(article.querySelectorAll('time'));
             const mainTime = allTimes.find(t => !t.closest('div[role="link"]'));
@@ -6139,7 +6182,7 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
         }
 
         function ft_refreshAllTagChips() {
-            const articles = document.querySelectorAll('article[data-testid="tweet"]');
+            const articles = document.querySelectorAll('article[data-testid="tweet"], div[role="article"][data-href*="/status/"]');
             for (const article of articles) {
                 ft_processTweetArticle(article);
             }
@@ -10650,8 +10693,8 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
 
         function pickTweetFields(article) {
             // 1. 本文の取得
-            const bodyEl = article.querySelector('[data-testid="tweetText"]');
-            const body = bodyEl ? bodyEl.innerText : '';
+            const bodyEl = tweetBodyElement(article);
+            const body = bodyEl ? (bodyEl.innerText || bodyEl.textContent || '') : '';
 
             let disp = '';
             let handle = '';
@@ -10659,7 +10702,7 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
             try {
                 // 2. ユーザー情報エリア (User-Name) を取得
                 // 共有いただいたDOMでは、ここに表示名とハンドル(@xxx)の両方が含まれています
-                const userRow = article.querySelector('[data-testid="User-Name"]');
+                const userRow = tweetAuthorElement(article);
 
                 if (userRow) {
                     // User-Name内のすべての「リンク」または「テキストコンテナ」をチェック
@@ -10706,7 +10749,7 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
             // 3. 返信先ハンドルの取得 ("Replying to @..." の部分)
             // 本文や自分の名前以外で、ヘッダー付近にある @リンク を探す
             const replyHandles = Array.from(
-                article.querySelectorAll('div[dir="ltr"] a[href^="/"]')
+                isNewTweet(article) ? (newTweetPart(article, 'reply')?.querySelectorAll('a[href^="/"]') || []) : article.querySelectorAll('div[dir="ltr"] a[href^="/"]')
             )
             .filter(a => {
                 const txt = (a.innerText || '').trim();
@@ -10717,7 +10760,7 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
                 if (bodyEl && bodyEl.contains(a)) return false;
 
                 // 送信者自身のハンドル表記は除外
-                const userRow = article.querySelector('[data-testid="User-Name"]');
+                const userRow = tweetAuthorElement(article);
                 if (userRow && userRow.contains(a)) return false;
 
                 return true;
@@ -10729,7 +10772,7 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
         }
 
         function getTweetCell(article) {
-          return article.closest('[data-testid="cellInnerDiv"]') || article;
+          return isNewTweet(article) ? article : (article.closest('[data-testid="cellInnerDiv"]') || article);
         }
 
         /* ▼ 戻り値を boolean から string|null (ヒットした単語) に変更 */
@@ -10865,7 +10908,9 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
             // 1. まずGrokボタンを探す (言語依存対策で "Grok" を含むラベルを検索)
             const grokBtn = article.querySelector('button[aria-label*="Grok"]');
             // 2. なければCaret(…)ボタンを探す
-            const caretBtn = article.querySelector('[data-testid="caret"]');
+            const caretBtn = isNewTweet(article)
+                ? Array.from(article.querySelectorAll('button[data-slot="xds-menu-trigger"]')).find(btn => btn.querySelector('use[href="#icon-more-dots-hor"]'))
+                : article.querySelector('[data-testid="caret"]');
 
             // 挿入基準となるボタンを決定（Grok優先、なければCaret）
             const targetBtn = grokBtn || caretBtn;
@@ -10917,7 +10962,7 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
 
             // 2. ミュートワード除外
             if (hasMute) {
-                tweetBodyText = tweetBodyText ?? (art.querySelector('[data-testid="tweetText"]')?.innerText || '');
+                tweetBodyText = tweetBodyText ?? (tweetBodyElement(art)?.innerText || tweetBodyElement(art)?.textContent || '');
                 const bodyCI = tweetBodyText.toLowerCase();
                 let hideByMute = false;
 
@@ -10971,7 +11016,7 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
 
             // 4. ハッシュタグ除外
             if (flags.hashtags) {
-                tweetBodyText = tweetBodyText ?? (art.querySelector('[data-testid="tweetText"]')?.innerText || '');
+                tweetBodyText = tweetBodyText ?? (tweetBodyElement(art)?.innerText || tweetBodyElement(art)?.textContent || '');
                 if (tweetBodyText.includes('#')) {
                     reasons.push('hashtag');
                     if (!triggerWord) {
@@ -11111,7 +11156,7 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
 
                 const tokens = (flags.name || flags.handle) ? parseSearchTokens() : null;
                 // 全ツイートを対象
-                const list = document.querySelectorAll('article[data-testid="tweet"]');
+                const list = document.querySelectorAll('article[data-testid="tweet"], div[role="article"][data-href*="/status/"]');
 
                 for (const art of list) {
                     // 共通関数を呼ぶ
@@ -11665,7 +11710,46 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
         }
 
         // 指定ハンドルのプロフィール領域だけをスコープにして name / avatar を取得
+        // New X UI profile/list headers: scope native actions to the actual header.
+        function modernProfileHeader(handle) {
+          const h = String(handle || '').replace(/^@/, '').toLowerCase();
+          if (!h) return null;
+          for (const photo of document.querySelectorAll('a[href$="/photo"]')) {
+            if ((photo.getAttribute('href') || '').toLowerCase() !== '/' + h + '/photo') continue;
+            if (photo.closest('article, [role="article"]')) continue;
+            const avatar = photo.querySelector('img');
+            if (!avatar) continue;
+            let root = photo.parentElement;
+            for (let depth = 0; root && root !== document.body && depth < 5; depth++, root = root.parentElement) {
+              const heading = root.querySelector('h1[dir="auto"], h1');
+              const owner = Array.from(root.querySelectorAll('span[dir="ltr"]')).find(el => (el.textContent || '').trim().toLowerCase() === '@' + h);
+              if (!heading || !owner) continue;
+              const more = Array.from(root.querySelectorAll('button[data-slot="xds-menu-trigger"]')).find(btn => !btn.closest('article, [role="article"]') && btn.querySelector('use[href="#icon-more-dots-hor"], svg[data-icon="icon-more-dots-hor"]'));
+              return { name: (heading.textContent || '').trim(), avatar: avatar.src || '', more: more || null };
+            }
+          }
+          return null;
+        }
+
+        function modernListHeader() {
+          if (!isListPath()) return null;
+          for (const share of document.querySelectorAll('button[data-slot="xds-menu-trigger"]')) {
+            if (share.closest('article, [role="article"]') || !share.getClientRects().length) continue;
+            if (!share.querySelector('svg[data-icon="icon-share-arrow"], use[href="#icon-share-arrow"]')) continue;
+            let root = share.parentElement;
+            for (let depth = 0; root && root !== document.body && depth < 4; depth++, root = root.parentElement) {
+              const heading = root.querySelector('h2');
+              const owner = heading?.parentElement && Array.from(heading.parentElement.querySelectorAll('span')).find(el => /^@[A-Za-z0-9_]+$/.test((el.textContent || '').trim()));
+              const name = (heading?.textContent || '').trim();
+              if (name && owner) return { name, share };
+            }
+          }
+          return null;
+        }
+
         function collectProfileMeta(handle) {
+          const modern = modernProfileHeader(handle);
+          if (modern?.name) return { name: modern.name, avatar: modern.avatar };
           let name = '';
           let avatar = '';
           try {
@@ -11730,12 +11814,10 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
           const handle = getProfileHandleFromURL();
           if (!handle) return;
             // 同ハンドル内タブ遷移時でも、既存ボタンが消えていたら再設置できるようにする
-          if (!force && profileButtonInstalledFor === handle && document.getElementById('adv-add-account-btn')) {
-            return;
-          }
-
-          const moreBtn = document.querySelector('button[data-testid="userActions"]');
+          const moreBtn = document.querySelector('button[data-testid="userActions"]') || modernProfileHeader(handle)?.more;
           if (!moreBtn) return;
+          const installed = document.getElementById('adv-add-account-btn');
+          if (!force && profileButtonInstalledFor === handle && installed?.parentElement === moreBtn.parentElement) return;
 
           const parent = moreBtn.parentElement;
           if (!parent) return; // 親コンテナがなければ挿入もできない
@@ -11748,7 +11830,7 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
           const accountId = existingAccount?.id || null;
 
           // 既存のボタンが残っていれば、ハンドルに関わらず強制的に削除する
-          const existingBtn = parent.querySelector('#adv-add-account-btn');
+          const existingBtn = document.getElementById('adv-add-account-btn');
           if (existingBtn) {
               existingBtn.remove();
           }
@@ -11781,7 +11863,7 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
           btn.title = label;
           // ▼ 内側の div / svg / span から「class と inline style」を抽出
           const innerDiv   = moreBtn.querySelector('div[dir="ltr"]') || moreBtn.querySelector('div');
-          const innerCls   = innerDiv?.getAttribute('class') || innerDiv?.classList?.value || '';
+          const innerCls   = innerDiv?.getAttribute('class') || innerDiv?.classList?.value || (btn.classList.contains('x-button') ? 'x-button-slot' : '');
           const innerStyle = innerDiv?.getAttribute('style') || '';
           const svgEl      = innerDiv?.querySelector('svg') || moreBtn.querySelector('svg');
           const svgCls     = svgEl?.getAttribute('class') || svgEl?.classList?.value || '';
@@ -11968,6 +12050,8 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
         const isListPath = (pathname = location.pathname) => /^\/i\/lists\/\d+\/?$/.test(pathname);
 
         function getListMeta() {
+          const modern = modernListHeader();
+          if (modern) return { name: modern.name, url: location.pathname + location.search + location.hash };
           // 1) <title> から取り出し（最優先）
           let rawTitle = '';
           try { rawTitle = (document.title || '').trim(); } catch (_) {}
@@ -12040,14 +12124,13 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
         let listButtonInstalledAt = '';
         function ensureListAddButton(force = false) {
           if (!isListPath()) return;
-          if (!force && listButtonInstalledAt === location.pathname) return;
-
-          // 可視状態にあるシェアボタンを厳密に特定する
+          // Prefer the new list header; keep the legacy share button as fallback.
+          const modern = modernListHeader();
           const shareBtns = Array.from(document.querySelectorAll('button[data-testid="share-button"]'));
-          // offsetParent が null でない（＝表示されている）ボタンを探す
-          // SP時は TopNavBar 内にあることが多いため、それを優先しても良いが、可視チェックが最も汎用的
-          const shareBtn = shareBtns.find(btn => btn.offsetParent !== null);
+          const shareBtn = modern?.share || shareBtns.find(btn => btn.offsetParent !== null && !btn.closest('article, [role="article"]'));
           if (!shareBtn) return;
+          const installed = document.getElementById('adv-add-list-btn');
+          if (!force && listButtonInstalledAt === location.pathname && installed?.parentElement === shareBtn.parentElement) return;
 
           const parent = shareBtn.parentElement;
           if (!parent) return;
@@ -12063,7 +12146,7 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
           const listId = existingList?.id || null;
 
           // 既存のボタンが残っていれば、強制的に削除する
-          const existingBtn = parent.querySelector('#adv-add-list-btn');
+          const existingBtn = document.getElementById('adv-add-list-btn');
           if (existingBtn) {
               existingBtn.remove();
           }
@@ -12095,7 +12178,7 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
           btn.title = label;
 
           const innerDiv   = shareBtn.querySelector('div[dir="ltr"]') || shareBtn.querySelector('div');
-          const innerCls   = innerDiv?.getAttribute('class') || innerDiv?.classList?.value || '';
+          const innerCls   = innerDiv?.getAttribute('class') || innerDiv?.classList?.value || (btn.classList.contains('x-button') ? 'x-button-slot' : '');
           const innerStyle = innerDiv?.getAttribute('style') || '';
           const svgEl      = innerDiv?.querySelector('svg') || shareBtn.querySelector('svg');
           const svgCls     = svgEl?.getAttribute('class') || svgEl?.classList?.value || '';
@@ -12670,13 +12753,13 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
         // ツイートのDOMから保存用データを抽出
         function ft_extractTweetMeta(article, tweetId) {
             // メインテキスト抽出
-            const textEl = article.querySelector('[data-testid="tweetText"]');
+            const textEl = tweetBodyElement(article);
             const text = ft_getCleanTweetText(textEl);
-            const userRow = article.querySelector('[data-testid="User-Name"]');
+            const userRow = tweetAuthorElement(article);
             let name = '', handle = '', avatar = '';
 
             if (userRow) {
-                name = userRow.querySelector('a span')?.innerText || '';
+                name = isNewTweet(article) ? pickTweetFields(article).disp : (userRow.querySelector('a span')?.innerText || '');
                 const userLink = userRow.querySelector('a[href^="/"]');
                 if (userLink) {
                     const href = userLink.getAttribute('href');
@@ -12686,7 +12769,9 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
                     }
                 }
             }
-            const img = article.querySelector('[data-testid="Tweet-User-Avatar"] img');
+            const img = isNewTweet(article)
+                ? Array.from(article.querySelectorAll('a[href^="/"] img')).find(el => el.getAttribute('alt') === '@' + handle && el.closest('a')?.getAttribute('href') === '/' + handle)
+                : article.querySelector('[data-testid="Tweet-User-Avatar"] img');
             if (img) avatar = img.src;
 
             // 投稿日時の取得
@@ -12694,6 +12779,10 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
             const timeEl = article.querySelector('time');
             if (timeEl && timeEl.getAttribute('datetime')) {
                 postedAt = new Date(timeEl.getAttribute('datetime')).getTime();
+            } else if (isNewTweet(article) && /^\d+$/.test(tweetId)) {
+                // X Snowflake IDs encode creation time (UTC milliseconds).
+                const timestamp = Number((BigInt(tweetId) >> 22n) + 1288834974657n);
+                if (Number.isSafeInteger(timestamp)) postedAt = timestamp;
             }
 
             // メディア抽出ヘルパー
@@ -12753,6 +12842,19 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
             });
 
             const mainMedia = extractMedia(article, quoteContainer);
+            if (isNewTweet(article)) {
+                const attachments = newTweetPart(article, 'attachments');
+                const urls = new Set(mainMedia.map(item => item.url));
+                for (const link of attachments?.querySelectorAll('a[data-engagement-action="media"]') || []) {
+                    const href = link.getAttribute('href') || '';
+                    if (!href.includes('/status/' + tweetId + '/photo/')) continue;
+                    const image = link.querySelector('img');
+                    if (image?.src && !urls.has(image.src)) {
+                        mainMedia.push({ type: 'image', url: image.src });
+                        urls.add(image.src);
+                    }
+                }
+            }
 
             let quote = null;
             if (quoteContainer) {
@@ -12917,7 +13019,7 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
         // 特定のTweetIDを持つ記事のタグチップだけを即座に再評価・再描画する
         function refreshTagChipsForTweet(tweetId) {
             // data-ft-tweet-id 属性を持つ記事をピンポイントで取得
-            const articles = document.querySelectorAll(`article[data-ft-tweet-id="${tweetId}"]`);
+            const articles = document.querySelectorAll(`article[data-ft-tweet-id="${tweetId}"], div[role="article"][data-ft-tweet-id="${tweetId}"]`);
             articles.forEach(article => {
                 // 既存のロジックを利用してチップの着脱を再判定
                 if (typeof ft_processTweetArticle === 'function') {
@@ -12939,6 +13041,16 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
 
         // ★マークボタンの注入
         function injectFavoriteButton(article, tweetId) {
+            if (isNewTweet(article)) {
+                const share = newTweetShare(article);
+                if (!share || article.querySelector('.adv-fav-btn')) return;
+                const btn = createFavButtonElement(article, tweetId, null);
+                btn.classList.remove('adv-native-style');
+                btn.style.flexShrink = '0';
+                btn.setAttribute('aria-label', btn.title);
+                share.parentElement.insertBefore(btn, share);
+                return;
+            }
             const actionBar = article.querySelector('[role="group"]');
             if (!actionBar) return;
 
@@ -13015,7 +13127,7 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
             // メイン投稿に展開ボタンがなければ何もしない（引用にあっても無視）
             if (!targetBtn) return;
 
-            const textContainer = article.querySelector('[data-testid="tweetText"]');
+            const textContainer = tweetBodyElement(article);
 
             // 例外ケース：テキストコンテナが見つからない場合はクリックだけして少し待つ
             if (!textContainer) {
@@ -13099,10 +13211,26 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
 
         function processSingleTweet(article) {
             // 重複処理ガード
-            if (article.dataset.advProcessed) return;
+            const modern = isNewTweet(article);
+            const currentId = modern ? ft_extractTweetId(article) : null;
+            if (modern && article.dataset.ftTweetId && article.dataset.ftTweetId !== currentId) {
+                article.querySelectorAll('.adv-fav-btn, .ft-tag-chip, .adv-btn-remute, .adv-collapsed-placeholder').forEach(el => el.remove());
+                article.removeAttribute('data-adv-hidden');
+                article.removeAttribute('data-adv-collapsed');
+                article.classList.remove('ft-chip-attached');
+                delete article.dataset.advProcessed;
+                delete article.dataset.advMutedShown;
+                delete article.dataset.ftTweetId;
+            }
+            if (article.dataset.advProcessed) {
+                // React can replace the action area independently of the post.
+                if (modern && currentId) injectFavoriteButton(article, currentId);
+                return;
+            }
+            if (modern && (!tweetAuthorElement(article) || (!tweetBodyElement(article) && !newTweetPart(article, 'attachments')?.childElementCount))) return;
 
             // 1. 共通: ツイートIDの確保
-            const tweetId = article.dataset.ftTweetId || ft_extractTweetId(article);
+            const tweetId = modern ? currentId : (article.dataset.ftTweetId || ft_extractTweetId(article));
             if (!tweetId) return;
             article.dataset.ftTweetId = tweetId;
 
@@ -13175,7 +13303,7 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
             if (!force && isTyping()) return;
 
             // 全ツイートを取得して処理
-            const articles = document.querySelectorAll('article[data-testid="tweet"]');
+            const articles = document.querySelectorAll('article[data-testid="tweet"], div[role="article"][data-href*="/status/"]');
             for (const art of articles) {
                 processSingleTweet(art);
             }
@@ -13193,6 +13321,10 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
                 let searchBoxChanged = false;
 
                 for (const m of mutations) {
+                    // A new-style post can be populated in multiple renders.
+                    const owner = m.target.nodeType === Node.ELEMENT_NODE
+                        ? m.target.closest('div[role="article"][data-href*="/status/"]') : null;
+                    if (owner) processSingleTweet(owner);
                     // 追加されたノードだけをループする (Differential Update)
                     if (m.addedNodes.length > 0) {
                         for (const node of m.addedNodes) {
@@ -13213,13 +13345,13 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
                             }
 
                             // B. ツイート (article) が直接追加された場合
-                            if (node.tagName === 'ARTICLE' && node.getAttribute('data-testid') === 'tweet') {
+                            if (node.matches('article[data-testid="tweet"], div[role="article"][data-href*="/status/"]')) {
                                 processSingleTweet(node);
                             }
                             // C. コンテナ (div/section等) が追加され、中にツイートが含まれる場合
                             else if (node.firstElementChild) {
                                 // cellInnerDiv もここに含まれる
-                                const nestedTweets = node.querySelectorAll('article[data-testid="tweet"]');
+                                const nestedTweets = node.querySelectorAll('article[data-testid="tweet"], div[role="article"][data-href*="/status/"]');
                                 if (nestedTweets.length > 0) {
                                     for (const tweet of nestedTweets) {
                                         processSingleTweet(tweet);
@@ -13247,7 +13379,7 @@ const __X_ADV_SEARCH_MAIN_LOGIC__ = function() {
 
             const appContainer = document.querySelector('div[data-testid="app-container"]');
             const observeTarget = appContainer || document.body;
-            observer.observe(observeTarget, { childList: true, subtree: true });
+            observer.observe(observeTarget, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-href'] });
 
             // installNavigationHooks はそのまま利用
             _fireIfChanged = installNavigationHooks(() => {
