@@ -162,7 +162,13 @@ export default {
         if (!clientBody.iv || !clientBody.ciphertext || !clientBody.signature) {
            return new Response(JSON.stringify({ error: "Invalid payload structure" }), { status: 400, headers: { "Content-Type": "application/json", ...corsHeaders } });
         }
-        const clientBaseRev = clientBody.baseRevision || 0;
+        const clientBaseRev = clientBody.baseRevision;
+        if (!Number.isSafeInteger(clientBaseRev) ||
+            clientBaseRev < 0 || clientBaseRev >= Number.MAX_SAFE_INTEGER) {
+          return new Response(JSON.stringify({ error: "Invalid baseRevision" }), {
+            status: 400, headers: { "Content-Type": "application/json", ...corsHeaders }
+          });
+        }
         const now = Date.now();
         // 保存データを文字列化
         const payloadStr = JSON.stringify({
@@ -220,11 +226,10 @@ export default {
         }
         // --- Scenario B: 更新 (Update) ---
         else {
-          // 型変換を明示し、厳格な比較を行うことでリプレイ（古いリクエストの再送信）を弾く
+          // 検証済みの整数を厳格に比較し、古いリクエストの再送を弾く
           // クライアントが「ベース」としているリビジョンが、現在のDBリビジョンと一致しない場合、
           // それは「誰かが既に更新した」か「古いリクエストの再送（攻撃）」であるため拒否する
-          const safeClientRev = parseInt(clientBaseRev) || 0;
-          if (safeClientRev !== meta.revision) {
+          if (clientBaseRev !== meta.revision) {
               // 競合時: サーバーデータを返す
               const currentChunks = await env.DB.prepare(
                 "SELECT chunk_index, data FROM sync_chunks WHERE store_id = ? AND revision = ? ORDER BY chunk_index ASC"
@@ -246,21 +251,22 @@ export default {
           const nextRev = meta.revision + 1;
           // 更新時も全操作を単一batchにまとめる
           const batchStatements = [];
-          // 1. チャンク挿入ステートメント。重複時は全batchをロールバック
+          // Insert only while the authenticated base revision is still current.
           chunks.forEach((chunk, idx) => {
             batchStatements.push(
-              env.DB.prepare("INSERT INTO sync_chunks (store_id, revision, chunk_index, data) VALUES (?, ?, ?, ?)")
-              .bind(syncId, nextRev, idx, chunk)
+              env.DB.prepare(
+                "INSERT INTO sync_chunks (store_id, revision, chunk_index, data) SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sync_store WHERE id = ? AND revision = ? AND auth_hash = ?)"
+              ).bind(syncId, nextRev, idx, chunk, syncId, clientBaseRev, meta.auth_hash)
             );
           });
-          // 2. メタデータ更新ステートメント (末尾に追加・CASチェック)
+          // Use the same CAS predicate within the same atomic D1 batch.
           batchStatements.push(
             env.DB.prepare(
-              "UPDATE sync_store SET revision = ?, total_chunks = ?, updated_at = ? WHERE id = ? AND revision = ?"
-            ).bind(nextRev, chunks.length, now, syncId, clientBaseRev)
+              "UPDATE sync_store SET revision = ?, total_chunks = ?, updated_at = ? WHERE id = ? AND revision = ? AND auth_hash = ?"
+            ).bind(nextRev, chunks.length, now, syncId, clientBaseRev, meta.auth_hash)
           );
-          // D1 batch is atomic. If another writer already created nextRev,
-          // INSERT fails rather than overwriting its encrypted chunks.
+          // A stale writer changes no rows. A duplicate chunk raises an error
+          // and rolls back the entire batch rather than overwriting data.
           let results;
           try {
             results = await env.DB.batch(batchStatements);
@@ -291,7 +297,7 @@ export default {
               headers: { "Content-Type": "application/json", ...corsHeaders }
             });
           } else {
-            // Never delete nextRev chunks: another writer may own them.
+            // The guarded INSERTs also matched zero rows. No cleanup is needed.
             return new Response(JSON.stringify({ error: "Concurrent update; retry sync" }), {
               status: 503, headers: { "Content-Type": "application/json", ...corsHeaders }
             });
